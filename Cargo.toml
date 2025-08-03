@@ -1,0 +1,70 @@
+[package]
+name = "relay_esp32"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# Core embedded
+heapless = { version = "0.8", features = ["serde"] }
+static_cell = "2.1.1"
+serde = { version = "1.0", default-features = false, features = ["derive"] }
+embedded-hal = "1.0"
+embedded-hal-async = "1.0"
+log = { version = "0.4", default-features = false }
+async-trait = "0.1"
+embedded-io-async = "0.6"
+
+# Embassy (solo uno de cada uno, ¡no repitas!)
+embassy-executor = { version = "0.7.0", default-features = false, features = ["nightly"], optional = true }
+embassy-time = { version = "0.4.0", default-features = false, optional = true }
+embassy-sync = { version = "0.7.0", default-features = false, optional = true }
+embassy-net = { version = "0.7.0", default-features = false, features = ["proto-ipv4", "tcp", "udp", "medium-ethernet", "dhcpv4"], optional = true }
+embassy-net-wiznet = { version = "0.2.0", default-features = false, optional = true }
+
+# ESP32 HAL y complementos
+esp-hal = { version = "1.0.0-rc.0", features = ["esp32", "log-04", "unstable"], optional = true }
+esp-hal-embassy = { version = "0.9.0", features = ["esp32"], optional = true }
+linked_list_allocator = { version = "0.10", optional = true }
+esp-backtrace = { version = "0.17.0", features = ["esp32", "exception-handler", "panic-handler", "println"], optional = true }
+esp-println = { version = "0.15.0", features = ["esp32", "log-04"], optional = true }
+esp-alloc = { version = "0.8", optional = true }
+ufmt = { version = "0.2", optional = true }
+ufmt-write = "0.1"
+
+[build-dependencies]
+anyhow = "1.0"
+embuild = "0.31"
+
+[features]
+default = []
+
+# Marca para builds de firmware puro (sin red)
+firmware = [
+    "esp-hal",
+    "esp-hal-embassy",
+    "esp-backtrace",
+    "esp-println",
+    "esp-alloc",
+    "linked_list_allocator",
+    "ufmt"
+]
+
+# Firmware con red (hereda de firmware)
+firmware-net = [
+    "firmware",
+    "embassy-net",
+    "embassy-net-wiznet",
+    "embassy-sync",
+    "embassy-time",
+    "embassy-executor"
+]
+
+# Para builds de PC (simulación)
+pc-sim = []
+
+# Para builds web/wasm
+web = []
+
+# Para builds std (PC, test, etc)
+std = []
+

@@ -1,0 +1,113 @@
+{
+  "app_name": "ESP32 Relay Controller Pro",
+  "device_model": {
+    "name": "DT-R008",
+    "relay_count": 8,
+    "auto_detect": true
+  },
+  "network": {
+    "ip_address": "192.168.1.100",
+    "subnet_mask": "255.255.255.0",
+    "gateway": "192.168.1.1",
+    "dns_server": "8.8.8.8",
+    "dhcp_enabled": true
+  },
+  "relays": [
+    {
+      "id": 1,
+      "name": "Luz Principal",
+      "description": "Iluminación principal del área",
+      "inverted": false,
+      "default_state": false,
+      "jog_time_ms": 3000,
+      "enabled": true
+    },
+    {
+      "id": 2,
+      "name": "Ventilador",
+      "description": "Sistema de ventilación",
+      "inverted": false,
+      "default_state": false,
+      "jog_time_ms": 5000,
+      "enabled": true
+    },
+    {
+      "id": 3,
+      "name": "Bomba de Agua",
+      "description": "Bomba de recirculación",
+      "inverted": false,
+      "default_state": false,
+      "jog_time_ms": 10000,
+      "enabled": true
+    },
+    {
+      "id": 4,
+      "name": "Calentador",
+      "description": "Sistema de calentamiento",
+      "inverted": false,
+      "default_state": false,
+      "jog_time_ms": 2000,
+      "enabled": true
+    },
+    {
+      "id": 5,
+      "name": "Sirena",
+      "description": "Alarma de emergencia",
+      "inverted": false,
+      "default_state": false,
+      "jog_time_ms": 1000,
+      "enabled": true
+    },
+    {
+      "id": 6,
+      "name": "Puerta Automática",
+      "description": "Control de acceso",
+      "inverted": false,
+      "default_state": false,
+      "jog_time_ms": 500,
+      "enabled": true
+    },
+    {
+      "id": 7,
+      "name": "Compressor",
+      "description": "Compresor de aire",
+      "inverted": false,
+      "default_state": false,
+      "jog_time_ms": 15000,
+      "enabled": true
+    },
+    {
+      "id": 8,
+      "name": "Motor Principal",
+      "description": "Motor de producción",
+      "inverted": false,
+      "default_state": false,
+      "jog_time_ms": 8000,
+      "enabled": true
+    }
+  ],
+  "tcp_server": {
+    "enabled": true,
+    "port": 60001,
+    "max_connections": 5
+  },
+  "web_server": {
+    "enabled": true,
+    "port": 3000,
+    "auth_enabled": false,
+    "username": "admin",
+    "password": "admin123"
+  },
+  "ota": {
+    "enabled": true,
+    "check_interval_minutes": 60,
+    "update_url": "https://updates.example.com/firmware",
+    "auto_update": false
+  },
+  "jogging": {
+    "default_time_ms": 2000,
+    "min_time_ms": 100,
+    "max_time_ms": 30000,
+    "allow_custom_times": true
+  }
+}
