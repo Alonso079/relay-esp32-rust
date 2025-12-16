@@ -1,17 +1,11 @@
 //! Sistema de configuración para el controlador de relés
 //! Soporta carga desde archivos JSON y configuración en tiempo de ejecución
 
-#[cfg(feature = "std")]
-use std::fs;
-#[cfg(feature = "std")]
-use std::path::Path;
+extern crate alloc;
 
-use serde::{Deserialize, Serialize};
-use heapless::{String, Vec as HeaplessVec};
-
-#[cfg(feature = "firmware")]
 use alloc::format;
-use esp_println::println;
+use heapless::{String, Vec as HeaplessVec};
+use serde::{Deserialize, Serialize};
 
 /// Configuración principal del sistema
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -24,6 +18,127 @@ pub struct SystemConfig {
     pub web_server: WebServerConfig,
     pub ota: OtaConfig,
     pub jogging: JoggingConfig,
+    #[serde(default)]
+    pub automation: AutomationConfig,
+    #[serde(default)]
+    pub remote: RemoteConfig,
+    #[serde(default)]
+    pub wifi_ap: WifiApConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScenarioKind {
+    Ambos,
+    SoloPn,
+    SoloBarrera,
+    Fallo,
+}
+
+impl Default for ScenarioKind {
+    fn default() -> Self {
+        ScenarioKind::Ambos
+    }
+}
+
+impl ScenarioKind {
+    pub fn includes_pn(&self) -> bool {
+        match self {
+            ScenarioKind::Ambos | ScenarioKind::SoloPn => true,
+            ScenarioKind::SoloBarrera | ScenarioKind::Fallo => false,
+        }
+    }
+
+    pub fn includes_barrera(&self) -> bool {
+        match self {
+            ScenarioKind::Ambos | ScenarioKind::SoloBarrera => true,
+            ScenarioKind::SoloPn | ScenarioKind::Fallo => false,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ScenarioKind::Ambos => "ambos",
+            ScenarioKind::SoloPn => "solo_pn",
+            ScenarioKind::SoloBarrera => "solo_barrera",
+            ScenarioKind::Fallo => "fallo",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            ScenarioKind::Ambos => "PN + Barrera",
+            ScenarioKind::SoloPn => "Solo PN",
+            ScenarioKind::SoloBarrera => "Solo Barrera",
+            ScenarioKind::Fallo => "Fallo / Bloqueo",
+        }
+    }
+
+    pub fn is_operational(&self) -> bool {
+        !matches!(self, ScenarioKind::Fallo)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutomationRelayRoles {
+    pub pn_up: u8,
+    pub pn_down: u8,
+    pub barrera_up: u8,
+    pub barrera_down: u8,
+    pub semaforo_verde: u8,
+    pub semaforo_rojo: u8,
+    pub semaforo_amarillo: u8,
+}
+
+impl Default for AutomationRelayRoles {
+    fn default() -> Self {
+        Self {
+            pn_up: 1,
+            pn_down: 2,
+            barrera_up: 3,
+            barrera_down: 4,
+            semaforo_verde: 5,
+            semaforo_rojo: 6,
+            semaforo_amarillo: 7,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutomationConfig {
+    pub pn_move_ms: u32,
+    pub barrera_move_ms: u32,
+    pub verde_ms: u32,
+    pub amarillo_ms: u32,
+    pub rojo_ms: u32,
+    pub pre_open_yellow_ms: u32,
+    pub max_open_ms: u32,
+    pub pre_close_yellow_ms: u32,
+    pub relay_pulse_ms: u32,
+    pub relay_active_low: bool,
+    pub default_scenario: ScenarioKind,
+    pub roles: AutomationRelayRoles,
+}
+
+impl Default for AutomationConfig {
+    fn default() -> Self {
+        Self {
+            pn_move_ms: 3000,
+            barrera_move_ms: 4000,
+            verde_ms: 8000,
+            amarillo_ms: 3000,
+            rojo_ms: 4000,
+            pre_open_yellow_ms: 2000,
+            max_open_ms: 15000,
+            pre_close_yellow_ms: 5000,
+            relay_pulse_ms: 500,
+            relay_active_low: true,
+            default_scenario: ScenarioKind::Ambos,
+            roles: AutomationRelayRoles::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,23 +200,124 @@ pub struct JoggingConfig {
     pub allow_custom_times: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteActionMode {
+    Toggle,
+    Pulse,
+}
+
+impl Default for RemoteActionMode {
+    fn default() -> Self {
+        RemoteActionMode::Toggle
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteBinding {
+    pub channel: u8,
+    pub label: String<16>,
+    pub relay_id: u8,
+    pub mode: RemoteActionMode,
+    pub pulse_ms: u32,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteConfig {
+    pub enabled: bool,
+    pub active_high: bool,
+    pub debounce_ms: u32,
+    pub release_guard_ms: u32,
+    pub bindings: HeaplessVec<RemoteBinding, 8>,
+}
+
+impl Default for RemoteConfig {
+    fn default() -> Self {
+        let mut bindings = HeaplessVec::new();
+        let defaults = [
+            (1, "Canal 1", 1, RemoteActionMode::Pulse, 5_000),
+            (2, "Canal 2", 2, RemoteActionMode::Pulse, 3_000),
+            (3, "Canal 3", 3, RemoteActionMode::Pulse, 4_000),
+            (4, "Canal 4", 4, RemoteActionMode::Toggle, 0),
+        ];
+
+        for (channel, label, relay_id, mode, pulse_ms) in defaults {
+            let binding = RemoteBinding {
+                channel,
+                label: String::try_from(label).unwrap_or_default(),
+                relay_id,
+                mode,
+                pulse_ms,
+                enabled: true,
+            };
+            let _ = bindings.push(binding);
+        }
+
+        Self {
+            enabled: true,
+            active_high: false,
+            debounce_ms: 20,
+            release_guard_ms: 250,
+            bindings,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WifiApAuthMode {
+    Open,
+    Wpa2,
+}
+
+impl Default for WifiApAuthMode {
+    fn default() -> Self {
+        WifiApAuthMode::Wpa2
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WifiApConfig {
+    pub ssid: String<32>,
+    pub password: String<64>,
+    pub channel: u8,
+    pub max_connections: u8,
+    pub hidden: bool,
+    pub auth_mode: WifiApAuthMode,
+}
+
+impl Default for WifiApConfig {
+    fn default() -> Self {
+        Self {
+            ssid: String::try_from("dtrelaySN").unwrap_or_default(),
+            password: String::try_from("dtpassword").unwrap_or_default(),
+            channel: 6,
+            max_connections: 4,
+            hidden: false,
+            auth_mode: WifiApAuthMode::Wpa2,
+        }
+    }
+}
+
 impl Default for SystemConfig {
     fn default() -> Self {
-        esp_println::println!("⚙️ Cargando configuración por defecto...");
+    esp_println::println!("⚙️ Cargando configuración por defecto...");
         let mut relays = HeaplessVec::new();
-        
-        // Configuración por defecto para 8 relés con tiempos de jogging
+
+        // Configuración por defecto para 7 relés del sistema PN + barrera + semáforo
         let relay_defaults = [
-            ("Luz Principal", "Iluminación principal", 3000),
-            ("Ventilador", "Sistema de ventilación", 5000),
-            ("Bomba de Agua", "Bomba de recirculación", 10000),
-            ("Calentador", "Sistema de calentamiento", 2000),
-            ("Sirena", "Alarma de emergencia", 1000),
-            ("Puerta Auto", "Control de acceso", 500),
-            ("Compresor", "Compresor de aire", 15000),
-            ("Motor Principal", "Motor de producción", 8000),
+            ("PN Arriba", "Activa el motor para subir el PN", 3000),
+            ("PN Abajo", "Activa el motor para bajar el PN", 3000),
+            ("Barrera Subir", "Abre la barrera abatible", 4000),
+            ("Barrera Bajar", "Cierra la barrera abatible", 4000),
+            ("Semáforo Verde", "Luz verde de paso", 1000),
+            ("Semáforo Rojo", "Luz roja de retención", 1000),
+            ("Semáforo Amarillo", "Luz amarilla de alerta", 1000),
         ];
-        
+
         for (i, (name, desc, jog_time)) in relay_defaults.iter().enumerate() {
             let relay = RelayInfo {
                 id: (i + 1) as u8,
@@ -114,12 +330,12 @@ impl Default for SystemConfig {
             };
             let _ = relays.push(relay);
         }
-        
+
         Self {
-            app_name: String::try_from("ESP32 Relay Controller Pro").unwrap_or_default(),
+            app_name: String::try_from("ESP32 PN Controller").unwrap_or_default(),
             device_model: DeviceModel {
-                name: String::try_from("DT-R008").unwrap_or_default(),
-                relay_count: 8,
+                name: String::try_from("DT-R007").unwrap_or_default(),
+                relay_count: relay_defaults.len() as u8,
                 auto_detect: true,
             },
             network: NetworkConfig {
@@ -145,7 +361,8 @@ impl Default for SystemConfig {
             ota: OtaConfig {
                 enabled: true,
                 check_interval_minutes: 60,
-                update_url: String::try_from("https://updates.example.com/firmware").unwrap_or_default(),
+                update_url: String::try_from("https://updates.example.com/firmware")
+                    .unwrap_or_default(),
                 auto_update: false,
             },
             jogging: JoggingConfig {
@@ -154,6 +371,9 @@ impl Default for SystemConfig {
                 max_time_ms: 30000,
                 allow_custom_times: true,
             },
+            automation: AutomationConfig::default(),
+            remote: RemoteConfig::default(),
+            wifi_ap: WifiApConfig::default(),
         }
     }
 }
@@ -175,24 +395,25 @@ impl SystemConfig {
     pub fn for_model(relay_count: u8) -> Self {
         let mut config = Self::default();
         config.device_model.relay_count = relay_count;
-        
+
         // Ajustar nombre del modelo
         let model_name = match relay_count {
             2 => "DT-R002",
-            4 => "DT-R004", 
+            4 => "DT-R004",
             6 => "DT-R006",
             8 => "DT-R008",
             _ => "DT-CUSTOM",
         };
         config.device_model.name = String::try_from(model_name).unwrap_or_default();
-        
+
         // Ajustar lista de relés
         config.relays.clear();
         for i in 1..=relay_count {
             let relay = RelayInfo {
                 id: i,
                 name: String::try_from(format!("Relay #{}", i).as_str()).unwrap_or_default(),
-                description: String::try_from(format!("Relay number {}", i).as_str()).unwrap_or_default(),
+                description: String::try_from(format!("Relay number {}", i).as_str())
+                    .unwrap_or_default(),
                 inverted: false,
                 default_state: false,
                 jog_time_ms: 2000,
@@ -200,102 +421,35 @@ impl SystemConfig {
             };
             let _ = config.relays.push(relay);
         }
-        
+
         config
     }
-    
+
     /// Auto-detecta el número de relés (placeholder)
     pub fn auto_detect_model() -> u8 {
         // TODO: Implementar detección real basada en hardware
         // Por ahora retorna 8 por defecto
         8
     }
-    
+
     /// Valida la configuración
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.device_model.relay_count == 0 || self.device_model.relay_count > 8 {
             return Err("Número de relés inválido (debe ser 1-8)");
         }
-        
+
         if self.relays.len() != self.device_model.relay_count as usize {
             return Err("Número de relés configurados no coincide con el modelo");
         }
-        
+
         if self.tcp_server.port == 0 {
             return Err("Puerto TCP inválido");
         }
-        
+
         if self.web_server.port == 0 {
             return Err("Puerto web inválido");
         }
-        
-        Ok(())
-    }
-}
 
-/// Manager de configuración con carga/guardado
-#[cfg(feature = "std")]
-pub struct ConfigManager {
-    config: SystemConfig,
-    config_path: String,
-}
-
-#[cfg(feature = "std")]
-impl ConfigManager {
-    pub fn new(config_path: impl Into<String>) -> Self {
-        Self {
-            config: SystemConfig::default(),
-            config_path: config_path.into(),
-        }
-    }
-    
-    /// Carga configuración desde archivo JSON
-    pub fn load_from_file(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        if Path::new(&self.config_path).exists() {
-            let contents = fs::read_to_string(&self.config_path)?;
-            self.config = serde_json::from_str(&contents)?;
-            self.config.validate().map_err(|e| e.to_string())?;
-            println!("✅ Configuración cargada desde {}", self.config_path);
-        } else {
-            println!("⚠️ Archivo de configuración no encontrado, usando valores por defecto");
-            self.save_to_file()?; // Crear archivo por defecto
-        }
-        Ok(())
-    }
-    
-    /// Guarda configuración a archivo JSON
-    pub fn save_to_file(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let json = serde_json::to_string_pretty(&self.config)?;
-        fs::write(&self.config_path, json)?;
-        println!("💾 Configuración guardada en {}", self.config_path);
-        Ok(())
-    }
-    
-    /// Obtiene referencia a la configuración
-    pub fn config(&self) -> &SystemConfig {
-        &self.config
-    }
-    
-    /// Obtiene referencia mutable a la configuración
-    pub fn config_mut(&mut self) -> &mut SystemConfig {
-        &mut self.config
-    }
-    
-    /// Actualiza configuración y la guarda
-    pub fn update_config(&mut self, new_config: SystemConfig) -> Result<(), Box<dyn std::error::Error>> {
-        new_config.validate().map_err(|e| e.to_string())?;
-        self.config = new_config;
-        self.save_to_file()?;
-        Ok(())
-    }
-    
-    /// Detecta automáticamente el modelo de dispositivo
-    pub fn auto_detect_and_configure(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let detected_count = SystemConfig::auto_detect_model();
-        println!("🔍 Modelo detectado: {} relés", detected_count);
-        
-        self.config = SystemConfig::for_model(detected_count);
-        self.save_to_file()?;
         Ok(())
     }
 }
@@ -306,7 +460,7 @@ pub struct Config {
 
 impl Config {
     pub fn load() -> Self {
-        println!("📜 Cargando los pergaminos de configuración...");
+        esp_println::println!("📜 Cargando los pergaminos de configuración...");
         Config { relay_count: 4 }
     }
 }
@@ -314,7 +468,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_default_config() {
         let config = SystemConfig::default();
@@ -323,53 +477,38 @@ mod tests {
         assert_eq!(config.relays.len(), 8);
         assert_eq!(config.tcp_server.port, 60001);
     }
-    
+
     #[test]
     fn test_model_specific_config() {
         let config2 = SystemConfig::for_model(2);
         assert_eq!(config2.device_model.relay_count, 2);
         assert_eq!(config2.relays.len(), 2);
         assert_eq!(config2.device_model.name.as_str(), "DT-R002");
-        
+
         let config4 = SystemConfig::for_model(4);
         assert_eq!(config4.device_model.relay_count, 4);
         assert_eq!(config4.relays.len(), 4);
         assert_eq!(config4.device_model.name.as_str(), "DT-R004");
     }
-    
+
     #[test]
     fn test_config_validation() {
         let mut config = SystemConfig::default();
-        
+
         // Configuración válida
         assert!(config.validate().is_ok());
-        
+
         // Número de relés inválido
         config.device_model.relay_count = 0;
         assert!(config.validate().is_err());
-        
+
         config.device_model.relay_count = 10;
         assert!(config.validate().is_err());
-        
+
         // Puerto inválido
         config.device_model.relay_count = 8;
         config.tcp_server.port = 0;
         assert!(config.validate().is_err());
     }
-    
-    #[cfg(feature = "std")]
-    #[test]
-    fn test_json_serialization() {
-        let config = SystemConfig::for_model(4);
-        
-        // Serializar a JSON
-        let json = serde_json::to_string_pretty(&config).unwrap();
-        assert!(json.contains("DT-R004"));
-        assert!(json.contains("Relay #1"));
-        
-        // Deserializar desde JSON
-        let deserialized: SystemConfig = serde_json::from_str(&json).unwrap();
-        assert_eq!(deserialized.device_model.relay_count, 4);
-        assert_eq!(deserialized.relays.len(), 4);
-    }
+
 }

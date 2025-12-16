@@ -1,8 +1,8 @@
 {
-  "app_name": "ESP32 Relay Controller Pro",
+  "app_name": "ESP32 PN Controller",
   "device_model": {
-    "name": "DT-R008",
-    "relay_count": 8,
+    "name": "DT-R007",
+    "relay_count": 7,
     "auto_detect": true
   },
   "network": {
@@ -15,8 +15,8 @@
   "relays": [
     {
       "id": 1,
-      "name": "Luz Principal",
-      "description": "Iluminación principal del área",
+      "name": "PN Arriba",
+      "description": "Activa el motor para subir el PN",
       "inverted": false,
       "default_state": false,
       "jog_time_ms": 3000,
@@ -24,35 +24,35 @@
     },
     {
       "id": 2,
-      "name": "Ventilador",
-      "description": "Sistema de ventilación",
+      "name": "PN Abajo",
+      "description": "Activa el motor para bajar el PN",
       "inverted": false,
       "default_state": false,
-      "jog_time_ms": 5000,
+      "jog_time_ms": 3000,
       "enabled": true
     },
     {
       "id": 3,
-      "name": "Bomba de Agua",
-      "description": "Bomba de recirculación",
+      "name": "Barrera Subir",
+      "description": "Abre la barrera abatible",
       "inverted": false,
       "default_state": false,
-      "jog_time_ms": 10000,
+      "jog_time_ms": 4000,
       "enabled": true
     },
     {
       "id": 4,
-      "name": "Calentador",
-      "description": "Sistema de calentamiento",
+      "name": "Barrera Bajar",
+      "description": "Cierra la barrera abatible",
       "inverted": false,
       "default_state": false,
-      "jog_time_ms": 2000,
+      "jog_time_ms": 4000,
       "enabled": true
     },
     {
       "id": 5,
-      "name": "Sirena",
-      "description": "Alarma de emergencia",
+      "name": "Semáforo Verde",
+      "description": "Luz verde de paso",
       "inverted": false,
       "default_state": false,
       "jog_time_ms": 1000,
@@ -60,29 +60,20 @@
     },
     {
       "id": 6,
-      "name": "Puerta Automática",
-      "description": "Control de acceso",
+      "name": "Semáforo Rojo",
+      "description": "Luz roja de retención",
       "inverted": false,
       "default_state": false,
-      "jog_time_ms": 500,
+      "jog_time_ms": 1000,
       "enabled": true
     },
     {
       "id": 7,
-      "name": "Compressor",
-      "description": "Compresor de aire",
+      "name": "Semáforo Amarillo",
+      "description": "Luz amarilla de alerta",
       "inverted": false,
       "default_state": false,
-      "jog_time_ms": 15000,
-      "enabled": true
-    },
-    {
-      "id": 8,
-      "name": "Motor Principal",
-      "description": "Motor de producción",
-      "inverted": false,
-      "default_state": false,
-      "jog_time_ms": 8000,
+      "jog_time_ms": 1000,
       "enabled": true
     }
   ],
@@ -94,9 +85,9 @@
   "web_server": {
     "enabled": true,
     "port": 3000,
-    "auth_enabled": false,
+    "auth_enabled": true,
     "username": "admin",
-    "password": "admin123"
+    "password": "relaypass2025"
   },
   "ota": {
     "enabled": true,
@@ -109,5 +100,47 @@
     "min_time_ms": 100,
     "max_time_ms": 30000,
     "allow_custom_times": true
+  },
+  "automation": {
+    "pn_move_ms": 3000,
+    "barrera_move_ms": 4000,
+    "verde_ms": 15000,
+    "amarillo_ms": 3000,
+    "rojo_ms": 4000,
+    "pre_open_yellow_ms": 2000,
+    "max_open_ms": 15000,
+    "pre_close_yellow_ms": 5000,
+    "relay_pulse_ms": 500,
+    "relay_active_low": true,
+    "default_scenario": "ambos",
+    "roles": {
+      "pn_up": 1,
+      "pn_down": 2,
+      "barrera_up": 3,
+      "barrera_down": 4,
+      "semaforo_verde": 5,
+      "semaforo_rojo": 6,
+      "semaforo_amarillo": 7
+    }
+  },
+  "remote": {
+    "enabled": true,
+    "active_high": false,
+    "debounce_ms": 20,
+    "release_guard_ms": 250,
+    "bindings": [
+      { "channel": 1, "label": "Canal 1", "relay_id": 1, "mode": "pulse", "pulse_ms": 5000, "enabled": true },
+      { "channel": 2, "label": "Canal 2", "relay_id": 2, "mode": "pulse", "pulse_ms": 3000, "enabled": true },
+      { "channel": 3, "label": "Canal 3", "relay_id": 3, "mode": "pulse", "pulse_ms": 4000, "enabled": true },
+      { "channel": 4, "label": "Canal 4", "relay_id": 4, "mode": "toggle", "pulse_ms": 0, "enabled": true }
+    ]
+  },
+  "wifi_ap": {
+    "ssid": "dtrelaySN",
+    "password": "dtpassword",
+    "channel": 6,
+    "max_connections": 4,
+    "hidden": false,
+    "auth_mode": "wpa2"
   }
 }

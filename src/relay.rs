@@ -7,15 +7,15 @@ extern crate alloc;
 use alloc::boxed::Box;
 
 // ----------- Imports ESENCIALES para no_std -----------
+use core::clone::Clone;
+use core::cmp::{Eq, PartialEq};
+use core::default::Default;
 use core::fmt;
 use core::iter::Iterator; // Para .enumerate()
+use core::marker::Copy;
 use core::option::Option::{self, None, Some};
 use core::result::Result::{self, Err, Ok};
 use core::write; // Para macro write
-use core::default::Default;
-use core::clone::Clone;
-use core::marker::Copy;
-use core::cmp::{PartialEq, Eq};
 
 use heapless::{Deque, FnvIndexMap, String};
 
@@ -149,14 +149,21 @@ impl Clone for RelayConfig {
 
 impl fmt::Debug for RelayConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "RelayConfig {{ id: {}, name: {:?}, inverted: {} }}", 
-               self.id, self.name.as_str(), self.inverted)
+        write!(
+            f,
+            "RelayConfig {{ id: {}, name: {:?}, inverted: {} }}",
+            self.id,
+            self.name.as_str(),
+            self.inverted
+        )
     }
 }
 
 impl PartialEq for RelayConfig {
     fn eq(&self, other: &Self) -> bool {
-        self.id == other.id && self.name.as_str() == other.name.as_str() && self.inverted == other.inverted
+        self.id == other.id
+            && self.name.as_str() == other.name.as_str()
+            && self.inverted == other.inverted
     }
 }
 
@@ -188,8 +195,11 @@ pub struct SimulatedRelay {
 // Implementar Debug manualmente
 impl fmt::Debug for SimulatedRelay {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "SimulatedRelay {{ states: {:?}, configs: {:?} }}", 
-               &self.states, &self.configs)
+        write!(
+            f,
+            "SimulatedRelay {{ states: {:?}, configs: {:?} }}",
+            &self.states, &self.configs
+        )
     }
 }
 
@@ -232,7 +242,7 @@ impl RelayController for SimulatedRelay {
                 #[cfg(feature = "firmware")]
                 esp_println::println!("❌ Error: Relé {} no encontrado", id);
                 Err("Relay not found")
-            },
+            }
         }
     }
     fn get_relay(&self, id: RelayId) -> Result<RelayState, Self::Error> {
@@ -337,8 +347,11 @@ impl Clone for RelayEvent {
 
 impl fmt::Debug for RelayEvent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "RelayEvent {{ relay_id: {}, old_state: {:?}, new_state: {:?}, timestamp: {} }}", 
-               self.relay_id, self.old_state, self.new_state, self.timestamp)
+        write!(
+            f,
+            "RelayEvent {{ relay_id: {}, old_state: {:?}, new_state: {:?}, timestamp: {} }}",
+            self.relay_id, self.old_state, self.new_state, self.timestamp
+        )
     }
 }
 
@@ -397,8 +410,13 @@ impl Clone for HeatMetalSystem {
 
 impl fmt::Debug for HeatMetalSystem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "HeatMetalSystem {{ name: {:?}, heater_relay: {}, heating_active: {} }}", 
-               self.name.as_str(), self.heater_relay, self.heating_active)
+        write!(
+            f,
+            "HeatMetalSystem {{ name: {:?}, heater_relay: {}, heating_active: {} }}",
+            self.name.as_str(),
+            self.heater_relay,
+            self.heating_active
+        )
     }
 }
 
@@ -466,11 +484,7 @@ impl<T: RelayController> RelayManager<T> {
             heat_systems: FnvIndexMap::new(),
         }
     }
-    pub fn set_relay_with_event(
-        &mut self,
-        id: RelayId,
-        state: RelayState,
-    ) -> Result<(), T::Error> {
+    pub fn set_relay_with_event(&mut self, id: RelayId, state: RelayState) -> Result<(), T::Error> {
         let old_state = self.controller.get_relay(id).unwrap_or(RelayState::Off);
         self.controller.set_relay(id, state)?;
         let event = RelayEvent {
@@ -491,10 +505,7 @@ impl<T: RelayController> RelayManager<T> {
     pub fn controller(&mut self) -> &mut T {
         &mut self.controller
     }
-    pub fn add_heat_metal_system(
-        &mut self,
-        system: HeatMetalSystem,
-    ) -> Result<(), &'static str> {
+    pub fn add_heat_metal_system(&mut self, system: HeatMetalSystem) -> Result<(), &'static str> {
         if self.heat_systems.len() >= 4 {
             return Err("Maximum heat systems reached");
         }
@@ -503,14 +514,14 @@ impl<T: RelayController> RelayManager<T> {
             .map_err(|_| "Failed to add heat system")?;
         Ok(())
     }
-    pub fn update_heat_metal_temp(
-        &mut self,
-        relay_id: RelayId,
-        temp: f32,
-    ) -> Result<(), T::Error> {
+    pub fn update_heat_metal_temp(&mut self, relay_id: RelayId, temp: f32) -> Result<(), T::Error> {
         if let Some(system) = self.heat_systems.get_mut(&relay_id) {
             let should_heat = system.update_temperature(temp);
-            let new_state = if should_heat { RelayState::On } else { RelayState::Off };
+            let new_state = if should_heat {
+                RelayState::On
+            } else {
+                RelayState::Off
+            };
             self.controller.set_relay(relay_id, new_state)?;
             if let Some(fan_id) = system.fan_relay {
                 let fan_state = if temp > system.temp_control.max_temp - 10.0 {
@@ -523,15 +534,10 @@ impl<T: RelayController> RelayManager<T> {
         }
         Ok(())
     }
-    pub fn get_heat_metal_status(
-        &self,
-        relay_id: RelayId,
-    ) -> Option<&HeatMetalSystem> {
+    pub fn get_heat_metal_status(&self, relay_id: RelayId) -> Option<&HeatMetalSystem> {
         self.heat_systems.get(&relay_id)
     }
-    pub fn emergency_stop_all_heating(
-        &mut self,
-    ) -> Result<(), T::Error> {
+    pub fn emergency_stop_all_heating(&mut self) -> Result<(), T::Error> {
         for (relay_id, system) in self.heat_systems.iter_mut() {
             system.emergency_stop();
             self.controller.set_relay(*relay_id, RelayState::Off)?;
@@ -599,8 +605,11 @@ impl Copy for RelayStatus {}
 
 impl fmt::Debug for RelayStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "RelayStatus {{ on: {}, last_change: {:?}, jog_until: {:?} }}", 
-               self.on, self.last_change, self.jog_until)
+        write!(
+            f,
+            "RelayStatus {{ on: {}, last_change: {:?}, jog_until: {:?} }}",
+            self.on, self.last_change, self.jog_until
+        )
     }
 }
 
@@ -631,7 +640,7 @@ impl RelayBank {
             default_jog_time_ms: 1000, // Tiempo por defecto: 1 segundo
         }
     }
-    
+
     /// Crea un nuevo RelayBank con tiempo de jog personalizado
     pub fn with_default_jog_time(jog_time_ms: u64) -> Self {
         Self {
@@ -641,22 +650,18 @@ impl RelayBank {
             default_jog_time_ms: jog_time_ms,
         }
     }
-    
+
     /// Cambia el tiempo por defecto para jogging
     pub fn set_default_jog_time(&mut self, jog_time_ms: u64) {
         self.default_jog_time_ms = jog_time_ms;
     }
-    
+
     /// Obtiene el tiempo por defecto para jogging
     pub fn get_default_jog_time(&self) -> u64 {
         self.default_jog_time_ms
     }
-    
-    pub async fn on(
-        &mut self,
-        id: u8,
-        backend: &mut dyn RelayBackend,
-    ) -> Result<(), RelayError> {
+
+    pub async fn on(&mut self, id: u8, backend: &mut dyn RelayBackend) -> Result<(), RelayError> {
         self.validate_and_debounce(id)?;
         self.validate_even_odd(id)?;
         backend.set_hw(id, true).await?;
@@ -666,11 +671,7 @@ impl RelayBank {
         st.jog_until = None;
         Ok(())
     }
-    pub async fn off(
-        &mut self,
-        id: u8,
-        backend: &mut dyn RelayBackend,
-    ) -> Result<(), RelayError> {
+    pub async fn off(&mut self, id: u8, backend: &mut dyn RelayBackend) -> Result<(), RelayError> {
         self.validate_and_debounce(id)?;
         backend.set_hw(id, false).await?;
         let st = &mut self.state[id as usize - 1];
@@ -697,26 +698,19 @@ impl RelayBank {
         }
         Ok(())
     }
-    
+
     /// Activa un relé por un tiempo por defecto (jogging)
     /// Usa el tiempo configurado en default_jog_time_ms
-    pub async fn jog(
-        &mut self,
-        id: u8,
-        backend: &mut dyn RelayBackend,
-    ) -> Result<(), RelayError> {
+    pub async fn jog(&mut self, id: u8, backend: &mut dyn RelayBackend) -> Result<(), RelayError> {
         let jog_time = self.default_jog_time_ms;
         self.pulse(id, jog_time, backend).await
     }
-    
+
     /// Verifica y apaga relés que han cumplido su tiempo de pulso/jog
-    pub async fn check_pulse_timeouts(
-        &mut self,
-        backend: &mut dyn RelayBackend,
-    ) {
+    pub async fn check_pulse_timeouts(&mut self, backend: &mut dyn RelayBackend) {
         let now = Instant::now();
         let mut expired_ids = heapless::Vec::<u8, 8>::new();
-        
+
         // Primero recolectamos los IDs que han expirado
         for (idx, state) in self.state.iter().enumerate() {
             if let Some(deadline) = state.jog_until {
@@ -726,7 +720,7 @@ impl RelayBank {
                 }
             }
         }
-        
+
         // Luego apagamos los relés expirados
         for id in expired_ids.iter() {
             let _ = self.off(*id, backend).await;
@@ -771,11 +765,7 @@ mod tests {
 
     #[async_trait]
     impl RelayBackend for DummyBackend {
-        async fn set_hw(
-            &mut self,
-            _id: u8,
-            _on: bool,
-        ) -> Result<(), RelayError> {
+        async fn set_hw(&mut self, _id: u8, _on: bool) -> Result<(), RelayError> {
             Ok(())
         }
     }
@@ -811,20 +801,20 @@ mod tests {
     async fn relay_bank_jog_functionality() {
         let mut bank = RelayBank::new();
         let mut backend = DummyBackend;
-        
+
         // Verificar tiempo por defecto
         assert_eq!(bank.get_default_jog_time(), 1000);
-        
+
         // Cambiar tiempo por defecto
         bank.set_default_jog_time(500);
         assert_eq!(bank.get_default_jog_time(), 500);
-        
+
         // Test jog con tiempo por defecto
         assert!(bank.jog(1, &mut backend).await.is_ok());
         let state = bank.get_state(1).unwrap();
         assert_eq!(state.on, true);
         assert!(state.jog_until.is_some());
-        
+
         // Test pulse con tiempo personalizado
         assert!(bank.pulse(2, 2000, &mut backend).await.is_ok());
         let state2 = bank.get_state(2).unwrap();
@@ -836,10 +826,10 @@ mod tests {
     async fn relay_bank_with_custom_jog_time() {
         let mut bank = RelayBank::with_default_jog_time(3000);
         let mut backend = DummyBackend;
-        
+
         // Verificar tiempo personalizado al crear
         assert_eq!(bank.get_default_jog_time(), 3000);
-        
+
         // Test jog con tiempo personalizado
         assert!(bank.jog(1, &mut backend).await.is_ok());
         let state = bank.get_state(1).unwrap();

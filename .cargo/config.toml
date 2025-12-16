@@ -4,16 +4,26 @@ target = "xtensa-esp32-none-elf"
 [target.xtensa-esp32-none-elf]
 linker = "ldproxy"
 rustflags = [
-    "-C", "link-arg=--ldproxy-linker=/home/diogenes/.rustup/toolchains/esp/xtensa-esp-elf/esp-14.2.0_20240906/xtensa-esp-elf/bin/xtensa-esp32-elf-gcc",
+    "-C", "link-arg=-Tlinkall.x",
+    "-C", "link-arg=--ldproxy-linker=/home/diogenes/.rustup/toolchains/esp/xtensa-esp-elf/esp-15.2.0_20250920/xtensa-esp-elf/bin/xtensa-esp32-elf-gcc",
     "-C", "panic=abort"
 ]
 [env]
-LDPROXY_LINKER = "/usr/bin/xtensa-esp32-elf-gcc"
-ESP_IDF_VERSION = "4.4"
+LDPROXY_LINKER = "/home/diogenes/.rustup/toolchains/esp/xtensa-esp-elf/esp-15.2.0_20250920/xtensa-esp-elf/bin/xtensa-esp32-elf-gcc"
+ESP_WIFI_CONFIG_RX_QUEUE_SIZE = "3"
+ESP_WIFI_CONFIG_TX_QUEUE_SIZE = "2"
+ESP_WIFI_CONFIG_STATIC_RX_BUF_NUM = "4"
+ESP_WIFI_CONFIG_DYNAMIC_RX_BUF_NUM = "8"
+ESP_WIFI_CONFIG_STATIC_TX_BUF_NUM = "0"
+ESP_WIFI_CONFIG_DYNAMIC_TX_BUF_NUM = "8"
+ESP_WIFI_CONFIG_AMPDU_RX_ENABLE = "false"
+ESP_WIFI_CONFIG_AMPDU_TX_ENABLE = "false"
+ESP_WIFI_CONFIG_AMSDU_TX_ENABLE = "false"
+ESP_WIFI_CONFIG_RX_BA_WIN = "4"
+ESP_WIFI_CONFIG_MAX_BURST_SIZE = "1"
 
 [unstable]
 build-std = ["core", "alloc"]
-build-std-features = ["panic_immediate_abort"]
 
 [alias]
 fw = "build --release --no-default-features --features firmware"

@@ -7,13 +7,15 @@ edition = "2021"
 # Core embedded
 heapless = { version = "0.8", features = ["serde"] }
 static_cell = "2.1.1"
-serde = { version = "1.0", default-features = false, features = ["derive"] }
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
 embedded-hal = "1.0"
 embedded-hal-async = "1.0"
+embedded-io = "0.6.1"
 log = { version = "0.4", default-features = false }
-async-trait = "0.1"
-embedded-io-async = "0.6"
-
+async-trait = "0.1.89"
+embedded-io-async = "0.7.0"
+esp-wifi = { version = "0.15.1", default-features = false, optional = true }
+xtensa-lx-rt = "=0.20.0"
 # Embassy (solo uno de cada uno, ¡no repitas!)
 embassy-executor = { version = "0.7.0", default-features = false, features = ["nightly"], optional = true }
 embassy-time = { version = "0.4.0", default-features = false, optional = true }
@@ -22,21 +24,19 @@ embassy-net = { version = "0.7.0", default-features = false, features = ["proto-
 embassy-net-wiznet = { version = "0.2.0", default-features = false, optional = true }
 
 # ESP32 HAL y complementos
-esp-hal = { version = "1.0.0-rc.0", features = ["esp32", "log-04", "unstable"], optional = true }
+esp-hal = { version = "1.0.0-rc.0", features = ["esp32", "log-04", "unstable", "__esp_wifi_builtin_scheduler"], optional = true }
 esp-hal-embassy = { version = "0.9.0", features = ["esp32"], optional = true }
 linked_list_allocator = { version = "0.10", optional = true }
+spin = "0.9"
 esp-backtrace = { version = "0.17.0", features = ["esp32", "exception-handler", "panic-handler", "println"], optional = true }
 esp-println = { version = "0.15.0", features = ["esp32", "log-04"], optional = true }
 esp-alloc = { version = "0.8", optional = true }
 ufmt = { version = "0.2", optional = true }
 ufmt-write = "0.1"
-
-[build-dependencies]
-anyhow = "1.0"
-embuild = "0.31"
+esp-bootloader-esp-idf = { version = "0.4", optional = true }
 
 [features]
-default = []
+default = ["firmware"]
 
 # Marca para builds de firmware puro (sin red)
 firmware = [
@@ -46,7 +46,16 @@ firmware = [
     "esp-println",
     "esp-alloc",
     "linked_list_allocator",
-    "ufmt"
+    "ufmt",
+    "esp-bootloader-esp-idf/esp32",
+    "embassy-executor",
+    "embassy-time",
+    "esp-wifi",
+    "esp-wifi/esp32",
+    "esp-wifi/ble",
+    "esp-wifi/esp-alloc",
+    "esp-wifi/builtin-scheduler",
+    "esp-wifi/log-04"
 ]
 
 # Firmware con red (hereda de firmware)
@@ -56,15 +65,15 @@ firmware-net = [
     "embassy-net-wiznet",
     "embassy-sync",
     "embassy-time",
-    "embassy-executor"
+    "embassy-executor",
+    "esp-wifi",
+    "esp-wifi/wifi",
+    "esp-wifi/coex"
 ]
 
-# Para builds de PC (simulación)
-pc-sim = []
+# Firmware mínimo de diagnóstico para aislar fallos tempranos
+firmware-minimal = ["firmware"]
 
-# Para builds web/wasm
-web = []
-
-# Para builds std (PC, test, etc)
-std = []
+[patch.crates-io]
+esp-wifi = { path = "vendor/esp-wifi" }
 

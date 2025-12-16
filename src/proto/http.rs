@@ -1,24 +1,9 @@
-//! Protocolo HTTP para comunicación con relés
-//! Optimizado para funcionar tanto en `std` como `no_std`
+//! Protocolo HTTP simplificado para entornos embebidos (`no_std`).
 
-#[cfg(feature = "std")]
-use std::collections::HashMap;
+use heapless::{FnvIndexMap, String as HeaplessString, Vec as HeaplessVec};
 
-#[cfg(not(feature = "std"))]
-use heapless::{FnvIndexMap, String, Vec};
-
-#[cfg(feature = "std")]
-pub type HttpString = std::string::String;
-#[cfg(feature = "std")]
-pub type HttpVec<T> = std::vec::Vec<T>;
-#[cfg(feature = "std")]
-pub type HttpMap<K, V> = HashMap<K, V>;
-
-#[cfg(not(feature = "std"))]
-pub type HttpString = String<256>;
-#[cfg(not(feature = "std"))]
-pub type HttpVec<T> = Vec<T, 16>;
-#[cfg(not(feature = "std"))]
+pub type HttpString = HeaplessString<256>;
+pub type HttpVec<T> = HeaplessVec<T, 16>;
 pub type HttpMap<K, V> = FnvIndexMap<K, V, 16>;
 
 #[derive(Debug, Clone)]
@@ -37,35 +22,19 @@ pub struct HttpResponse {
 }
 
 #[derive(Debug)]
-pub struct HttpClient {
-    // Eliminamos el campo problemático que causaba el warning
-    // pub base_url: String<128>,
-}
+pub struct HttpClient;
 
 impl HttpClient {
     pub fn new() -> Self {
-        Self {
-            // Inicialización simplificada
-        }
+        Self
     }
 
-    #[cfg(feature = "std")]
-    pub async fn send_request(&self, _request: HttpRequest) -> Result<HttpResponse, Box<dyn std::error::Error>> {
-        // Implementación std con reqwest o similar
-        Ok(HttpResponse {
-            status: 200,
-            headers: HttpMap::new(),
-            body: "OK".to_string(),
-        })
-    }
-
-    #[cfg(not(feature = "std"))]
     pub async fn send_request(&self, _request: HttpRequest) -> Result<HttpResponse, &'static str> {
-        // Implementación no_std simplificada
         let headers = HttpMap::new();
         let mut body = HttpString::new();
-        body.push_str("OK").map_err(|_| "String capacity exceeded")?;
-        
+        body.push_str("OK")
+            .map_err(|_| "String capacity exceeded")?;
+
         Ok(HttpResponse {
             status: 200,
             headers,
@@ -85,32 +54,17 @@ impl HttpRequest {
     pub fn new() -> Self {
         Self {
             method: {
-                #[cfg(feature = "std")]
-                { "GET".to_string() }
-                #[cfg(not(feature = "std"))]
-                { 
-                    let mut method = HttpString::new();
-                    method.push_str("GET").unwrap_or(());
-                    method
-                }
+                let mut method = HttpString::new();
+                let _ = method.push_str("GET");
+                method
             },
             path: {
-                #[cfg(feature = "std")]
-                { "/".to_string() }
-                #[cfg(not(feature = "std"))]
-                { 
-                    let mut path = HttpString::new();
-                    path.push_str("/").unwrap_or(());
-                    path
-                }
+                let mut path = HttpString::new();
+                let _ = path.push_str("/");
+                path
             },
             headers: HttpMap::new(),
-            body: {
-                #[cfg(feature = "std")]
-                { String::new() }
-                #[cfg(not(feature = "std"))]
-                { HttpString::new() }
-            },
+            body: HttpString::new(),
         }
     }
 }
@@ -126,12 +80,7 @@ impl HttpResponse {
         Self {
             status: 200,
             headers: HttpMap::new(),
-            body: {
-                #[cfg(feature = "std")]
-                { String::new() }
-                #[cfg(not(feature = "std"))]
-                { HttpString::new() }
-            },
+            body: HttpString::new(),
         }
     }
 }

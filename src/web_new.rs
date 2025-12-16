@@ -9,12 +9,20 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use crate::relay::{SimulatedRelay, RelayController, RelayConfig, RelayState};
-use crate::config::{SystemConfig, ConfigManager};
+use crate::config::{
+    ConfigManager,
+    RemoteActionMode,
+    RemoteBinding,
+    RemoteConfig,
+    SystemConfig,
+};
 use crate::proto::tcp::{DingtianTcpServer};
-use heapless::String as HeaplessString;
+use heapless::{String as HeaplessString, Vec as HeaplessVec};
 use tokio::net::TcpListener;
 use anyhow::Result;
 use std::sync::{Arc, Mutex};
+use std::io;
+use std::fs;
 
 /// Estado compartido del servidor web
 #[derive(Clone)]
@@ -22,6 +30,8 @@ pub struct AppState {
     pub relay_controller: Arc<Mutex<SimulatedRelay>>,
     pub config: Arc<Mutex<SystemConfig>>,
 }
+
+const CONFIG_PATH: &str = "config.json";
 
 #[derive(Serialize, Deserialize)]
 struct RelayStatus {
@@ -37,6 +47,25 @@ struct RelayStatus {
 struct SetRelayRequest {
     id: u8,
     state: RelayState,
+}
+
+#[derive(Deserialize)]
+struct RemoteBindingRequest {
+    channel: u8,
+    label: Option<String>,
+    relay_id: u8,
+    mode: RemoteActionMode,
+    pulse_ms: u32,
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct RemoteConfigRequest {
+    enabled: bool,
+    active_high: bool,
+    debounce_ms: u32,
+    release_guard_ms: u32,
+    bindings: Vec<RemoteBindingRequest>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +97,47 @@ struct HeatMetalCommand {
 struct TemperatureUpdate {
     relay_id: u8,
     temperature: f32,
+}
+
+fn build_remote_config_from_request(req: RemoteConfigRequest) -> Result<RemoteConfig, StatusCode> {
+    let mut bindings: HeaplessVec<RemoteBinding, 8> = HeaplessVec::new();
+
+    for binding in req.bindings {
+        if bindings.iter().any(|existing| existing.channel == binding.channel) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+
+        let label_text = binding
+            .label
+            .unwrap_or_else(|| format!("Canal {}", binding.channel));
+        let label = HeaplessString::<16>::try_from(label_text.as_str())
+            .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+
+        bindings
+            .push(RemoteBinding {
+                channel: binding.channel,
+                label,
+                relay_id: binding.relay_id,
+                mode: binding.mode,
+                pulse_ms: binding.pulse_ms,
+                enabled: binding.enabled,
+            })
+            .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    }
+
+    Ok(RemoteConfig {
+        enabled: req.enabled,
+        active_high: req.active_high,
+        debounce_ms: req.debounce_ms,
+        release_guard_ms: req.release_guard_ms,
+        bindings,
+    })
+}
+
+fn persist_config(snapshot: &SystemConfig) -> io::Result<()> {
+    let serialized = serde_json::to_string_pretty(snapshot)
+        .map_err(|err| io::Error::new(io::ErrorKind::Other, err))?;
+    fs::write(CONFIG_PATH, serialized)
 }
 
 /// Página principal con interfaz gráfica de control
@@ -137,6 +207,19 @@ async fn index(State(state): State<AppState>) -> Html<String> {
             relay_info.jog_time_ms, id
         ));
     }
+
+    let relay_catalog: Vec<_> = config
+        .relays
+        .iter()
+        .map(|relay| serde_json::json!({
+            "id": relay.id,
+            "name": relay.name.as_str(),
+        }))
+        .collect();
+    let relay_catalog_json =
+        serde_json::to_string(&relay_catalog).unwrap_or_else(|_| "[]".to_string());
+    let remote_config_json =
+        serde_json::to_string(&config.remote).unwrap_or_else(|_| "{}".to_string());
     
     let html = format!(
         r#"
@@ -286,6 +369,56 @@ async fn index(State(state): State<AppState>) -> Html<String> {
             </div>
         </div>
 
+        <div class="card mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><i class="fas fa-satellite-dish"></i> Control remoto GE-RCV1</h5>
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="remote-enabled-switch">
+                    <label class="form-check-label" for="remote-enabled-switch">Remoto activo</label>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="row g-3 mb-3">
+                    <div class="col-md-4">
+                        <label class="form-label">Polaridad</label>
+                        <select id="remote-polarity" class="form-select">
+                            <option value="low">COM → GND (pull-up)</option>
+                            <option value="high">COM → 3V3 (pull-down)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">Debounce (ms)</label>
+                        <input type="number" class="form-control" id="remote-debounce" min="0" max="500" step="5">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">Guardia de liberación (ms)</label>
+                        <input type="number" class="form-control" id="remote-release" min="0" max="5000" step="10">
+                    </div>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle">
+                        <thead>
+                            <tr>
+                                <th>Canal</th>
+                                <th>Etiqueta</th>
+                                <th>Relé</th>
+                                <th>Modo</th>
+                                <th>Pulso (ms)</th>
+                                <th>Activo</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody id="remote-bindings-body"></tbody>
+                    </table>
+                </div>
+                <div class="d-flex gap-2 mt-3 flex-wrap">
+                    <button class="btn btn-outline-secondary" onclick="addRemoteRow()"><i class="fas fa-plus"></i> Agregar canal</button>
+                    <button class="btn btn-primary ms-auto" onclick="saveRemoteConfig()"><i class="fas fa-save"></i> Guardar</button>
+                </div>
+                <small class="text-muted" id="remote-status"></small>
+            </div>
+        </div>
+
         <!-- Relay Controls -->
         <div class="row" id="relay-container">
             {}
@@ -294,6 +427,12 @@ async fn index(State(state): State<AppState>) -> Html<String> {
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <script>
+        const RELAY_CATALOG = {relay_catalog_json};
+        let remoteConfig = {remote_config_json};
+        if (!remoteConfig || !Array.isArray(remoteConfig.bindings)) {
+            remoteConfig = { enabled: false, active_high: false, debounce_ms: 0, release_guard_ms: 0, bindings: [] };
+        }
+
         // Función para mostrar notificaciones
         function showToast(message, type = 'info') {{
             const toast = document.getElementById('notification-toast');
@@ -306,6 +445,140 @@ async fn index(State(state): State<AppState>) -> Html<String> {
                                     'info-circle text-primary'}} me-2`;
             
             new bootstrap.Toast(toast).show();
+        }}
+
+        function remoteRelayOptions(selected) {{
+            return (RELAY_CATALOG || []).map(relay => {{
+                const isSelected = Number(relay.id) === Number(selected) ? 'selected' : '';
+                return `<option value="${{relay.id}}" ${{isSelected}}>${{relay.name}}</option>`;
+            }}).join('');
+        }}
+
+        function remoteModeOptions(selected) {{
+            const modes = [
+                {{ value: 'pulse', label: 'Pulso' }},
+                {{ value: 'toggle', label: 'Toggle' }}
+            ];
+            return modes.map(mode => {{
+                const isSelected = mode.value === selected ? 'selected' : '';
+                return `<option value="${{mode.value}}" ${{isSelected}}>${{mode.label}}</option>`;
+            }}).join('');
+        }}
+
+        function renderRemoteBindings() {{
+            const body = document.getElementById('remote-bindings-body');
+            if (!body) return;
+            body.innerHTML = '';
+            (remoteConfig.bindings || []).forEach((binding, index) => {{
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td><input type="number" class="form-control form-control-sm remote-channel" value="${{binding.channel}}" min="1" max="8"></td>
+                    <td><input type="text" class="form-control form-control-sm remote-label" value="${{binding.label || ''}}" maxlength="16"></td>
+                    <td><select class="form-select form-select-sm remote-relay">${{remoteRelayOptions(binding.relay_id)}}</select></td>
+                    <td><select class="form-select form-select-sm remote-mode">${{remoteModeOptions(binding.mode)}}</select></td>
+                    <td><input type="number" class="form-control form-control-sm remote-pulse" value="${{binding.pulse_ms}}" min="0" max="60000" step="100"></td>
+                    <td class="text-center"><input class="form-check-input remote-enabled" type="checkbox" ${{binding.enabled ? 'checked' : ''}}></td>
+                    <td class="text-end"><button class="btn btn-sm btn-outline-danger" onclick="removeRemoteRow(${{index}})"><i class="fas fa-trash"></i></button></td>`;
+                body.appendChild(row);
+            }});
+
+            document.getElementById('remote-enabled-switch').checked = !!remoteConfig.enabled;
+            document.getElementById('remote-polarity').value = remoteConfig.active_high ? 'high' : 'low';
+            document.getElementById('remote-debounce').value = remoteConfig.debounce_ms ?? 0;
+            document.getElementById('remote-release').value = remoteConfig.release_guard_ms ?? 0;
+        }}
+
+        function syncRemoteBindingsFromForm() {{
+            const rows = document.querySelectorAll('#remote-bindings-body tr');
+            const updated = [];
+            rows.forEach(row => {{
+                const channel = parseInt(row.querySelector('.remote-channel').value, 10) || 0;
+                const label = row.querySelector('.remote-label').value || '';
+                const relayId = parseInt(row.querySelector('.remote-relay').value, 10) || 1;
+                const mode = row.querySelector('.remote-mode').value || 'toggle';
+                const pulse = parseInt(row.querySelector('.remote-pulse').value, 10) || 0;
+                const enabled = row.querySelector('.remote-enabled').checked;
+                updated.push({{ channel, label, relay_id: relayId, mode, pulse_ms: pulse, enabled }});
+            }});
+            remoteConfig.bindings = updated;
+        }}
+
+        function addRemoteRow() {{
+            syncRemoteBindingsFromForm();
+            if ((remoteConfig.bindings || []).length >= 8) {{
+                showToast('Máximo 8 canales.', 'error');
+                return;
+            }}
+            const nextChannel = (remoteConfig.bindings?.length || 0) + 1;
+            const fallbackRelay = (RELAY_CATALOG && RELAY_CATALOG[0]) ? RELAY_CATALOG[0].id : 1;
+            remoteConfig.bindings = remoteConfig.bindings || [];
+            remoteConfig.bindings.push({{
+                channel: nextChannel,
+                label: `Canal ${{nextChannel}}`,
+                relay_id: fallbackRelay,
+                mode: 'toggle',
+                pulse_ms: 500,
+                enabled: true,
+            }});
+            renderRemoteBindings();
+        }}
+
+        function removeRemoteRow(index) {{
+            syncRemoteBindingsFromForm();
+            remoteConfig.bindings.splice(index, 1);
+            renderRemoteBindings();
+        }}
+
+        function setRemoteStatus(message, success) {{
+            const status = document.getElementById('remote-status');
+            if (!status) return;
+            status.textContent = message;
+            status.classList.toggle('text-success', !!success);
+            status.classList.toggle('text-danger', !success);
+        }}
+
+        async function refreshRemoteConfig() {{
+            try {{
+                const response = await fetch('/api/remote/config');
+                if (!response.ok) {{
+                    throw new Error(await response.text());
+                }}
+                remoteConfig = await response.json();
+                renderRemoteBindings();
+            }} catch (error) {{
+                console.error('Error consultando remoto', error);
+            }}
+        }}
+
+        async function saveRemoteConfig() {{
+            try {{
+                syncRemoteBindingsFromForm();
+                const payload = {{
+                    enabled: document.getElementById('remote-enabled-switch').checked,
+                    active_high: document.getElementById('remote-polarity').value === 'high',
+                    debounce_ms: parseInt(document.getElementById('remote-debounce').value, 10) || 0,
+                    release_guard_ms: parseInt(document.getElementById('remote-release').value, 10) || 0,
+                    bindings: remoteConfig.bindings || [],
+                }};
+                const response = await fetch('/api/remote/config', {{
+                    method: 'POST',
+                    headers: {{ 'Content-Type': 'application/json' }},
+                    body: JSON.stringify(payload)
+                }});
+                if (!response.ok) {{
+                    const text = await response.text();
+                    setRemoteStatus('Error guardando: ' + text, false);
+                    showToast('Error guardando remoto', 'error');
+                    return;
+                }}
+                remoteConfig = await response.json();
+                renderRemoteBindings();
+                setRemoteStatus('Configuración remota guardada.', true);
+                showToast('Configuración remota actualizada', 'success');
+            }} catch (error) {{
+                setRemoteStatus('Error guardando: ' + error.message, false);
+                showToast('Error guardando remoto', 'error');
+            }}
         }}
 
         // Función para controlar relés
@@ -414,11 +687,14 @@ async fn index(State(state): State<AppState>) -> Html<String> {
             }}
         }}
 
-        // Auto-refresh cada 5 segundos
-        setInterval(refreshStatus, 5000);
+    // Auto-refresh
+    setInterval(refreshStatus, 5000);
+    setInterval(refreshRemoteConfig, 15000);
         
-        // Carga inicial
-        refreshStatus();
+    // Carga inicial
+    refreshStatus();
+    renderRemoteBindings();
+    refreshRemoteConfig();
     </script>
 </body>
 </html>
@@ -430,7 +706,9 @@ async fn index(State(state): State<AppState>) -> Html<String> {
         relay_buttons, // relay buttons HTML
         config.jogging.default_time_ms, // default jog time
         config.jogging.min_time_ms, config.jogging.max_time_ms, // min/max times
-        config.jogging.min_time_ms, config.jogging.max_time_ms // for validation message
+        config.jogging.min_time_ms, config.jogging.max_time_ms, // for validation message
+        relay_catalog_json,
+        remote_config_json
     );
 
     Html(html)
@@ -548,6 +826,26 @@ async fn jog_relay(
     }))
 }
 
+async fn get_remote_config(State(state): State<AppState>) -> Json<RemoteConfig> {
+    let config = state.config.lock().unwrap();
+    Json(config.remote.clone())
+}
+
+async fn update_remote_config(
+    State(state): State<AppState>,
+    Json(req): Json<RemoteConfigRequest>,
+) -> Result<Json<RemoteConfig>, StatusCode> {
+    let new_remote = build_remote_config_from_request(req)?;
+
+    {
+        let mut config = state.config.lock().unwrap();
+        config.remote = new_remote.clone();
+        persist_config(&config).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+
+    Ok(Json(new_remote))
+}
+
 /// API: Obtener estado de sistemas de calentamiento
 async fn get_heat_metal_status(_state: State<AppState>) -> Json<Vec<HeatMetalStatus>> {
     // TODO: Implementar cuando tengamos HeatMetalManager
@@ -579,7 +877,7 @@ pub async fn run() -> Result<()> {
     println!("🌐 Iniciando servidor web...");
     
     // Cargar configuración
-    let mut config_manager = ConfigManager::new("config.json");
+    let mut config_manager = ConfigManager::new(CONFIG_PATH);
     if let Err(e) = config_manager.load_from_file() {
         println!("⚠️ Error cargando configuración: {}", e);
         println!("📝 Usando configuración por defecto");
@@ -630,6 +928,7 @@ pub async fn run() -> Result<()> {
         .route("/api/relays", get(get_relays))
         .route("/api/relay/set", post(set_relay))
         .route("/api/relay/jog", post(jog_relay))
+        .route("/api/remote/config", get(get_remote_config).post(update_remote_config))
         .route("/api/heat_metal/status", get(get_heat_metal_status))
         .route("/api/heat_metal/command", post(heat_metal_command))
         .route("/api/heat_metal/temperature", post(update_temperature))

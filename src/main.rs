@@ -1,58 +1,120 @@
-//! ESP32 Relay Controller
-//! =======================================================
-//! Proyecto modular para controlar relés en distintos modos:
-//!   - Firmware real para ESP32 (no_std)
-//!   - Simulación en PC (std + Tokio)
-//!   - Modo web (servidor HTTP con Tokio)
-//!
-//! Selección de modo mediante features exclusivas: `firmware`, `pc-sim`, `web`
-//! =======================================================
-
-#![cfg_attr(not(feature = "std"), no_std)]
+#![cfg_attr(feature = "firmware", no_std)]
 #![cfg_attr(feature = "firmware", no_main)]
-#![cfg_attr(feature = "firmware", feature(impl_trait_in_assoc_type))]
+#![cfg_attr(feature = "firmware", feature(impl_trait_in_assoc_type))] // 👈 ESTA LÍNEA FALTA
 
-// ---------- Dependencias/Crates para cada modo ----------
 #[cfg(feature = "firmware")]
-extern crate alloc;
-#[cfg(feature = "firmware")]
-use esp_backtrace as _;
-#[cfg(feature = "firmware")]
-use core::mem::MaybeUninit;
+use esp_backtrace as _; // panic/exception handler
 
-// ---------- Módulos internos del proyecto ----------
-pub mod relay;
-pub mod config;
-pub mod ota;
-pub mod proto;
-pub mod net;
-
-// ========== Puntos de entrada según el modo ==========
-
-// --- FIRMWARE (ESP32, Embassy, no_std) ---
 #[cfg(feature = "firmware")]
 extern crate esp_alloc;
 
 #[cfg(feature = "firmware")]
-#[esp_hal_embassy::main]
-async fn main(_spawner: embassy_executor::Spawner) -> ! {
-    esp_println::println!("==> Entrando al main (firmware)");
-    init_heap();
-    esp_println::println!("==> Heap inicializado correctamente");
-    
-    let _peripherals = esp_hal::init(esp_hal::Config::default());
-    esp_println::println!("⚙️ Ave Omnissiah! El ritual de encendido del ESP32 ha comenzado.");
+esp_bootloader_esp_idf::esp_app_desc!();
 
-    // Log de arranque visible en picocom
-    esp_println::println!("🟢 ESP32 Relay Controller iniciado. Esperando comandos...");
+#[cfg(feature = "firmware")]
+use core::mem::MaybeUninit;
+#[cfg(feature = "firmware")]
+use core::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "firmware")]
+use log::LevelFilter;
+#[cfg(all(feature = "firmware", not(feature = "firmware-minimal")))]
+use static_cell::StaticCell;
 
-    firmware::run().await
+// ---------- Módulos ----------
+pub mod bluetooth;
+pub mod config;
+pub mod relay;
+
+#[cfg(feature = "firmware")]
+pub mod firmware; // lo dejamos aunque no lo usemos aún
+
+#[cfg(feature = "firmware")]
+pub mod mobile;
+
+#[cfg(feature = "firmware")]
+pub mod net;
+
+#[cfg(all(feature = "firmware", not(feature = "firmware-minimal")))]
+pub mod radio;
+
+#[cfg(all(feature = "firmware", feature = "firmware-net"))]
+pub mod portal;
+
+// Stack de red embassy-net (solo cuando se usa firmware-net)
+#[cfg(feature = "firmware-net")]
+mod net_stack;
+
+#[cfg(all(feature = "firmware", not(feature = "firmware-minimal")))]
+static EXECUTOR: StaticCell<esp_hal_embassy::Executor> = StaticCell::new();
+
+#[cfg(all(feature = "firmware", not(feature = "firmware-minimal")))]
+#[embassy_executor::task]
+async fn firmware_async_entry(peripherals: esp_hal::peripherals::Peripherals) -> ! {
+    firmware::run(peripherals).await;
 }
+
+#[cfg(all(feature = "firmware", not(feature = "firmware-minimal")))]
+#[esp_hal::main]
+fn firmware_entry() -> ! {
+    init_heap();
+    init_logging();
+
+    esp_println::println!("🚀 Firmware completo inicializando" );
+
+    let config = esp_hal::Config::default();
+    let peripherals = esp_hal::init(config);
+
+    let executor = EXECUTOR.init(esp_hal_embassy::Executor::new());
+    executor.run(|spawner| {
+        spawner
+            .spawn(firmware_async_entry(peripherals))
+            .expect("No se pudo arrancar la tarea principal del firmware");
+    });
+}
+
+// ========== FIRMWARE MINIMAL (solo este modo por ahora) ==========
+
+#[cfg(all(feature = "firmware", feature = "firmware-minimal"))]
+#[esp_hal::main]
+fn firmware_minimal_entry() -> ! {
+    init_heap();
+    init_logging();
+
+    esp_println::println!("==> Heap inicializado correctamente");
+
+    let config = esp_hal::Config::default();
+    let _peripherals = esp_hal::init(config);
+
+    esp_println::println!("🧪 Entrando en modo diagnóstico síncrono (firmware-minimal)");
+
+    firmware_minimal_loop()
+}
+
+#[cfg(all(feature = "firmware", feature = "firmware-minimal"))]
+fn firmware_minimal_loop() -> ! {
+    use esp_hal::time::{Duration, Instant};
+
+    esp_println::println!("⚙️ Configuración base inicializada. Iniciando keep-alive...");
+
+    let mut heartbeat: u32 = 0;
+    loop {
+        esp_println::println!("🔁 Diagnóstico keep-alive #{}", heartbeat);
+        heartbeat = heartbeat.wrapping_add(1);
+
+        let start = Instant::now();
+        while Instant::now() - start < Duration::from_millis(1000) {
+            core::hint::spin_loop();
+        }
+    }
+}
+
+// ========== Heap + Logging ==========
 
 #[cfg(feature = "firmware")]
 fn init_heap() {
     use core::ptr::addr_of_mut;
-    const HEAP_SIZE: usize = 32 * 1024; // 32 KB
+
+    const HEAP_SIZE: usize = 96 * 1024;
     static mut HEAP: MaybeUninit<[u8; HEAP_SIZE]> = MaybeUninit::uninit();
 
     unsafe {
@@ -64,143 +126,29 @@ fn init_heap() {
     }
 }
 
-// Manejadores de interrupciones requeridos por esp-hal
 #[cfg(feature = "firmware")]
-#[no_mangle]
-extern "C" fn DefaultHandler() {}
+fn init_logging() {
+    static LOGGER_READY: AtomicBool = AtomicBool::new(false);
 
-// Interrupciones de nivel
-#[cfg(feature = "firmware")]
-#[no_mangle]
-extern "C" fn level4_interrupt() {
-    DefaultHandler();
-}
-
-#[cfg(feature = "firmware")]
-#[no_mangle]
-extern "C" fn level5_interrupt() {
-    DefaultHandler();
-}
-
-#[cfg(feature = "firmware")]
-#[no_mangle]
-extern "C" fn level6_interrupt() {
-    DefaultHandler();
-}
-
-#[cfg(feature = "firmware")]
-#[no_mangle]
-extern "C" fn level7_interrupt() {
-    DefaultHandler();
-}
-
-// Interrupciones de software
-#[cfg(feature = "firmware")]
-#[no_mangle]
-extern "C" fn Software0() {
-    DefaultHandler();
-}
-
-#[cfg(feature = "firmware")]
-#[no_mangle]
-extern "C" fn Software1() {
-    DefaultHandler();
-}
-
-// Interrupciones de timer
-#[cfg(feature = "firmware")]
-#[no_mangle]
-extern "C" fn Timer0() {
-    DefaultHandler();
-}
-
-#[cfg(feature = "firmware")]
-#[no_mangle]
-extern "C" fn Timer1() {
-    DefaultHandler();
-}
-
-#[cfg(feature = "firmware")]
-#[no_mangle]
-extern "C" fn Timer2() {
-    DefaultHandler();
-}
-
-// Interrupciones especiales
-#[cfg(feature = "firmware")]
-#[no_mangle]
-extern "C" fn NMI() {
-    DefaultHandler();
-}
-
-#[cfg(feature = "firmware")]
-#[no_mangle]
-extern "C" fn Profiling() {
-    DefaultHandler();
-}
-
-// Macro para generar manejadores de periféricos
-#[cfg(feature = "firmware")]
-macro_rules! default_interrupt_handlers {
-    ($($name:ident),*) => {
-        $(
-            #[no_mangle]
-            extern "C" fn $name() {
-                DefaultHandler();
-            }
-        )*
-    };
-}
-
-#[cfg(feature = "firmware")]
-default_interrupt_handlers!(
-    WIFI_MAC, WIFI_NMI, WIFI_BB, BT_MAC, BT_BB, BT_BB_NMI, RWBT, RWBLE, RWBT_NMI, RWBLE_NMI,
-    UHCI0, UHCI1, TG0_T0_LEVEL, TG0_T1_LEVEL, TG0_WDT_LEVEL, TG0_LACT_LEVEL,
-    TG1_T0_LEVEL, TG1_T1_LEVEL, TG1_WDT_LEVEL, TG1_LACT_LEVEL, GPIO, GPIO_NMI,
-    FROM_CPU_INTR0, FROM_CPU_INTR1, FROM_CPU_INTR2, FROM_CPU_INTR3,
-    SPI0, SPI1, SPI2, SPI3, I2S0, I2S1, UART0, UART1, UART2, SDIO_HOST, ETH_MAC,
-    MCPWM0, MCPWM1, MCPWM2, MCPWM3, LEDC, EFUSE, TWAI0, RTC_CORE, RMT, PCNT,
-    I2C_EXT0, I2C_EXT1, RSA, SPI1_DMA, SPI2_DMA, SPI3_DMA, WDT, TIMER1, TIMER2,
-    TG0_T0_EDGE, TG0_T1_EDGE, TG0_WDT_EDGE, TG0_LACT_EDGE,
-    TG1_T0_EDGE, TG1_T1_EDGE, TG1_WDT_EDGE, TG1_LACT_EDGE,
-    MMU_IA, MPU_IA, CACHE_IA
-);
-
-// --- ERROR DE COMPILACIÓN SI NO SE DEFINE UN MODO ---
-#[cfg(not(any(feature = "firmware", feature = "pc-sim", feature = "web")))]
-fn main() {
-    panic!("[ERROR] Falta el dogma: selecciona una feature sagrada (firmware, pc-sim, o web) para invocar el espíritu máquina.");
-}
-
-// ========== Lógica FIRMWARE ==========
-
-#[cfg(feature = "firmware")]
-pub mod firmware {
-    //! Lógica principal del modo firmware (para microcontrolador ESP32)
-    //! Utiliza Embassy para multitarea cooperativa y timers.
-    use embassy_time::{Duration, Timer};
-    use crate::relay::SimulatedRelay;
-
-    /// Ejecuta el sistema operativo mínimo del controlador de relés.
-    pub async fn run() -> ! {
-        esp_println::println!("🔧 Invocando el espíritu máquina de los relés...");
-        let _relay_system = SimulatedRelay::new();
-
-        // TODO: Aquí puedes inicializar GPIOs reales, etc.
-        esp_println::println!("✅ Sistema de relés inicializado (simulado)");
-
-        loop {
-            esp_println::println!("💓 El pulso del Omnissiah mantiene el control de los relés...");
-            Timer::after(Duration::from_secs(10)).await;
-        }
+    if LOGGER_READY
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+    {
+        esp_println::logger::init_logger(LevelFilter::Info);
+        esp_println::println!("📡 Logger esp-println inicializado (INFO)");
     }
 }
 
-// ========== Pruebas unitarias básicas ==========
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn test_basic_math() {
-        assert_eq!(2 + 2, 4);
+// Host mode (por si compilas sin `firmware`)
+#[cfg(not(feature = "firmware"))]
+fn main() {
+    println!("[ERROR] Selecciona la feature 'firmware' para construir en ESP32.");
+}
+#[cfg(feature = "firmware")]
+#[no_mangle]
+pub extern "C" fn DefaultHandler() {
+    loop {
+        // handler por defecto: bucle infinito
+        core::hint::spin_loop();
     }
 }
