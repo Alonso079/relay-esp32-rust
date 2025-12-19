@@ -134,8 +134,8 @@ Cada vez que llega la señal del control remoto, el firmware registra qué canal
 
 > Nota: para evitar dobles disparos involuntarios, CH1 y CH2 funcionan con interbloqueo. Después de presionar CH1 queda bloqueado hasta que se presione CH2, y viceversa.
 
-- **Comportamiento especial CH1:** además del pulso conjunto sobre los relés 1 y 2, apaga inmediatamente el relé 8 (auxiliar) y al transcurrir 3 s enciende el relé 7 (semáforo amarillo), que permanece encendido hasta que se presione CH2.
-- **Comportamiento especial CH2:** al presionarse apaga el relé 7 (semáforo amarillo) y enciende el relé 8 (auxiliar) de inmediato; además, el relé 3 pulsa al instante durante 1 s y, exactamente 3 s después del disparo, el relé 1 se enciende por 1 s.
+- **Comportamiento especial CH1:** pulsa R1 y R2 durante 1 s, los apaga y, tras 3 s, apaga R8 y enciende R7 (amarillo/verde). Queda bloqueado hasta que se presione CH2.
+- **Comportamiento especial CH2:** enciende R8 y apaga R7 de inmediato; pulsa R4 durante 1 s al instante y, 5 s después del disparo, pulsa R3 durante 1 s. R8 permanece encendido hasta que CH1 haga el intercambio a R7. Queda bloqueado hasta que se presione CH1.
 
 Selector DPDT on-on-on (Type I): `GPIO34` y `GPIO35` leen los polos A/B. Las combinaciones quedan así:
 

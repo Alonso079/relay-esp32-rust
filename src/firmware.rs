@@ -34,13 +34,9 @@ const CH3_GPIO: &str = "GPIO14";
 const CH4_GPIO: &str = "GPIO27";
 
 const CH1_MULTI_RELAYS: &[usize; 2] = &[0, 1];
-const CH2_MULTI_RELAYS: &[usize; 2] = &[0, 2];
-const RELAY_INDEX_SEMAFORO_AMARILLO: usize = 6;
-const RELAY_INDEX_AUXILIAR: usize = 7;
-const CH1_RELAY7_DELAY_MS: u64 = 3_000;
-const CH2_RELAY1_DELAY_MS: u64 = 3_000;
-const CH2_RELAY1_PULSE_MS: u32 = 1_000;
-const CH2_RELAY3_PULSE_MS: u32 = 1_000;
+const CH2_MULTI_RELAYS: &[usize; 2] = &[2, 3];
+const RELAY_INDEX_SEMAFORO_AMARILLO: usize = 6; // R7
+const RELAY_INDEX_AUXILIAR: usize = 7; // R8
 
 #[derive(Clone, Copy)]
 struct RelayDescriptor {
@@ -460,42 +456,52 @@ async fn handle_button_action<'a>(action: TriggeredAction, relays: &mut [RelayHa
                 relay_indices,
                 duration_ms
             );
+            if channel.name == "CH2" {
+                // Manejo de R7/R8 inmediato
+                if let Some(aux) = relays.get_mut(RELAY_INDEX_AUXILIAR) {
+                    println!("   ↳ CH2 enciende R8 (auxiliar) inmediatamente");
+                    aux.ensure_on();
+                }
+                if let Some(r7) = relays.get_mut(RELAY_INDEX_SEMAFORO_AMARILLO) {
+                    println!("   ↳ CH2 apaga R7 (semáforo amarillo)");
+                    r7.ensure_off();
+                }
 
-            let is_channel_ch2 = channel.name == "CH2";
-            if is_channel_ch2 {
-                match relays.get_mut(RELAY_INDEX_SEMAFORO_AMARILLO) {
-                    Some(yellow) => {
-                        println!("   ↳ CH2 apaga el relé 7 (semáforo amarillo)");
-                        yellow.ensure_off();
-                    }
-                    None => {
-                        println!(
-                            "⚠️ CH2 no pudo acceder al relé 7 (índice fuera de rango)"
-                        );
+                // CH2: pulso R4 1s inmediato, luego de 3s pulso R3 1s.
+                if let Some(&idx_r4) = CH2_MULTI_RELAYS.get(1) {
+                    if let Some(relay) = relays.get_mut(idx_r4) {
+                        println!("   ↳ CH2 enciende R4 1s inmediato");
+                        relay.ensure_on();
+                        Timer::after(Duration::from_millis(duration_ms as u64)).await;
+                        relay.ensure_off();
+                    } else {
+                        println!("⚠️ CH2 no pudo acceder a R4 (idx {})", idx_r4 + 1);
                     }
                 }
 
-                match relays.get_mut(RELAY_INDEX_AUXILIAR) {
-                    Some(aux) => {
-                        println!("   ↳ CH2 enciende inmediatamente el relé 8 (auxiliar)");
-                        aux.ensure_on();
-                    }
-                    None => {
-                        println!(
-                            "⚠️ CH2 no pudo acceder al relé 8 (índice fuera de rango)"
-                        );
-                    }
+                // Espera hasta completar 5s desde el disparo antes de R3
+                let delay_ms = 5_000u64.saturating_sub(duration_ms as u64);
+                if delay_ms > 0 {
+                    Timer::after(Duration::from_millis(delay_ms)).await;
                 }
 
-                handle_ch2_relay_sequence(relays).await;
+                if let Some(&idx_r3) = CH2_MULTI_RELAYS.get(0) {
+                    if let Some(relay) = relays.get_mut(idx_r3) {
+                        println!("   ↳ CH2 enciende R3 1s después de 5s");
+                        relay.ensure_on();
+                        Timer::after(Duration::from_millis(duration_ms as u64)).await;
+                        relay.ensure_off();
+                    } else {
+                        println!("⚠️ CH2 no pudo acceder a R3 (idx {})", idx_r3 + 1);
+                    }
+                }
                 return;
             }
 
-            let mut any_valid = false;
+            // CH1: pulso R1 y R2 por duration_ms y apaga
             for &idx in relay_indices.iter() {
                 if let Some(relay) = relays.get_mut(idx) {
                     relay.ensure_on();
-                    any_valid = true;
                 } else {
                     println!(
                         "⚠️ Canal {} referencia relé inválido {}",
@@ -505,48 +511,25 @@ async fn handle_button_action<'a>(action: TriggeredAction, relays: &mut [RelayHa
                 }
             }
 
-            let is_channel_ch1 = channel.name == "CH1";
-
-            if any_valid {
-                let duration_us = duration_ms as u64;
-                if is_channel_ch1 {
-                    match relays.get_mut(RELAY_INDEX_AUXILIAR) {
-                        Some(aux) => {
-                            println!("   ↳ CH1 apaga el relé 8 (auxiliar)");
-                            aux.ensure_off();
-                        }
-                        None => {
-                            println!(
-                                "⚠️ CH1 no pudo acceder al relé 8 (índice fuera de rango)"
-                            );
-                        }
-                    }
-
-                    if CH1_RELAY7_DELAY_MS <= duration_us {
-                        if CH1_RELAY7_DELAY_MS > 0 {
-                            Timer::after(Duration::from_millis(CH1_RELAY7_DELAY_MS)).await;
-                        }
-                        activate_ch1_relay7(relays);
-                        let remaining = duration_us - CH1_RELAY7_DELAY_MS;
-                        if remaining > 0 {
-                            Timer::after(Duration::from_millis(remaining)).await;
-                        }
-                        ensure_relays_off(relays, relay_indices);
-                    } else {
-                        if duration_us > 0 {
-                            Timer::after(Duration::from_millis(duration_us)).await;
-                        }
-                        ensure_relays_off(relays, relay_indices);
-                        let extra_wait = CH1_RELAY7_DELAY_MS - duration_us;
-                        Timer::after(Duration::from_millis(extra_wait)).await;
-                        activate_ch1_relay7(relays);
-                    }
-                } else {
-                    if duration_us > 0 {
-                        Timer::after(Duration::from_millis(duration_us)).await;
-                    }
-                    ensure_relays_off(relays, relay_indices);
+            if duration_ms > 0 {
+                Timer::after(Duration::from_millis(duration_ms as u64)).await;
+            }
+            // Apaga los relés del pulso CH1
+            for &idx in relay_indices.iter() {
+                if let Some(relay) = relays.get_mut(idx) {
+                    relay.ensure_off();
                 }
+            }
+
+            // Espera 3s, apaga R8 y enciende R7
+            Timer::after(Duration::from_millis(3_000)).await;
+            if let Some(aux) = relays.get_mut(RELAY_INDEX_AUXILIAR) {
+                println!("   ↳ CH1 apaga R8 al encender R7");
+                aux.ensure_off();
+            }
+            if let Some(r7) = relays.get_mut(RELAY_INDEX_SEMAFORO_AMARILLO) {
+                println!("   ↳ CH1 enciende R7 después de 3s");
+                r7.ensure_on();
             }
         }
     }
@@ -701,79 +684,6 @@ fn ensure_relays_off(relays: &mut [RelayHandle<'_>], indices: &[usize]) {
     }
 }
 
-fn activate_ch1_relay7(relays: &mut [RelayHandle<'_>]) {
-    if let Some(relay) = relays.get_mut(RELAY_INDEX_SEMAFORO_AMARILLO) {
-        println!(
-            "   ↳ CH1 activa el relé 7 (semáforo amarillo) tras {} ms",
-            CH1_RELAY7_DELAY_MS
-        );
-        relay.ensure_on();
-    } else {
-        println!("⚠️ CH1 no encontró el relé 7 (índice fuera de rango)");
-    }
-}
-
-#[cfg(not(feature = "firmware-minimal"))]
-async fn handle_ch2_relay_sequence(relays: &mut [RelayHandle<'_>]) {
-    let relay1_idx = CH2_MULTI_RELAYS[0];
-    let relay3_idx = CH2_MULTI_RELAYS[1];
-
-    if let Some(relay) = relays.get_mut(relay3_idx) {
-        println!(
-            "   ↳ CH2 activa de inmediato {} ({}) por {} ms",
-            relay.descriptor.label,
-            relay.descriptor.gpio_label,
-            CH2_RELAY3_PULSE_MS
-        );
-        relay.ensure_on();
-    } else {
-        println!(
-            "⚠️ CH2 no pudo acceder al relé {} (índice fuera de rango)",
-            relay3_idx + 1
-        );
-    }
-
-    let mut elapsed = 0u64;
-    if CH2_RELAY3_PULSE_MS > 0 {
-        Timer::after(Duration::from_millis(CH2_RELAY3_PULSE_MS as u64)).await;
-        elapsed = CH2_RELAY3_PULSE_MS as u64;
-    }
-
-    if let Some(relay) = relays.get_mut(relay3_idx) {
-        relay.ensure_off();
-    }
-
-    if CH2_RELAY1_DELAY_MS > elapsed {
-        let wait_ms = CH2_RELAY1_DELAY_MS - elapsed;
-        Timer::after(Duration::from_millis(wait_ms)).await;
-    }
-
-    if let Some(relay) = relays.get_mut(relay1_idx) {
-        println!(
-            "   ↳ CH2 enciende {} ({}) tras {} ms por {} ms",
-            relay.descriptor.label,
-            relay.descriptor.gpio_label,
-            CH2_RELAY1_DELAY_MS,
-            CH2_RELAY1_PULSE_MS
-        );
-        relay.ensure_on();
-    } else {
-        println!(
-            "⚠️ CH2 no pudo acceder al relé {} (índice fuera de rango)",
-            relay1_idx + 1
-        );
-        return;
-    }
-
-    if CH2_RELAY1_PULSE_MS > 0 {
-        Timer::after(Duration::from_millis(CH2_RELAY1_PULSE_MS as u64)).await;
-    }
-
-    if let Some(relay) = relays.get_mut(relay1_idx) {
-        relay.ensure_off();
-    }
-}
-
 fn relay_on(pin: &mut Output<'_>) {
     if RELAY_ACTIVE_LOW {
         pin.set_low();
@@ -791,22 +701,3 @@ fn relay_off(pin: &mut Output<'_>) {
 }
 
 // ───── Tareas auxiliares para multitarea Embassy ───────────────────────────
-
-// Sólo cuando NO estás en firmware-minimal
-#[cfg(not(feature = "firmware-minimal"))]
-#[embassy_executor::task]
-pub async fn network_task() {
-    loop {
-        Timer::after(Duration::from_secs(10)).await;
-        println!("Network task alive");
-    }
-}
-
-#[cfg(not(feature = "firmware-minimal"))]
-#[embassy_executor::task]
-pub async fn monitor_task() {
-    loop {
-        Timer::after(Duration::from_secs(30)).await;
-        println!("System monitor OK");
-    }
-}
